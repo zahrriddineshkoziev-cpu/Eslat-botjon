@@ -27,27 +27,45 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE TABLE IF NOT EXISTS sent_log(key TEXT PRIMARY KEY, created TEXT NOT NULL);
 """
 
+_schema_done = False
+
+def _client():
+    url = TURSO_DATABASE_URL.replace("libsql://", "https://", 1)
+    return libsql_client.create_client(url=url, auth_token=TURSO_AUTH_TOKEN)
+
 async def init():
-    global _db
-    if _db is None:
-        _db = libsql_client.create_client(url=TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
-        for stmt in SCHEMA.split(";"):
-            if stmt.strip():
-                await _db.execute(stmt)
+    global _schema_done
+    if not _schema_done:
+        client = _client()
+        try:
+            for stmt in SCHEMA.split(";"):
+                if stmt.strip():
+                    await client.execute(stmt)
+        finally:
+            await client.close()
+        _schema_done = True
 
 async def close():
     pass
 
 async def _all(sql, args=()):
-    rs = await _db.execute(sql, list(args))
-    return [dict(zip(rs.columns, row)) for row in rs.rows]
+    client = _client()
+    try:
+        rs = await client.execute(sql, list(args))
+        return [dict(zip(rs.columns, row)) for row in rs.rows]
+    finally:
+        await client.close()
 
 class _Result:
     def __init__(self, rowcount): self.rowcount = rowcount
 
 async def _run(sql, args=()):
-    rs = await _db.execute(sql, list(args))
-    return _Result(rs.rows_affected)
+    client = _client()
+    try:
+        rs = await client.execute(sql, list(args))
+        return _Result(rs.rows_affected)
+    finally:
+        await client.close()
 
 # ---- foydalanuvchi ----
 async def upsert_user(uid):
